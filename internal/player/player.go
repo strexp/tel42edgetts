@@ -1,6 +1,8 @@
 package player
 
 import (
+	"fmt"
+
 	"tel42edgetts/internal/agi"
 )
 
@@ -52,25 +54,58 @@ func (p *Player) playback(filePath string) Result {
 func (p *Player) playHashMode(filePath string, timeoutMs int) Result {
 	result := Result{}
 
-	reply, err := p.session.GetData(filePath, timeoutMs, 20)
+	// Stream audio while allowing any DTMF key to interrupt playback.
+	reply, err := p.session.StreamFile(filePath, "0123456789*#")
 	if err != nil {
-		p.session.Logf(1, "EdgeTTS AGI IVR GetData Error: %v", err)
+		p.session.Logf(1, "EdgeTTS AGI IVR StreamFile Error: %v", err)
 		result.Error = err
 		return result
 	}
-
-	switch reply.Res {
-	case 0:
-		result.Timeout = true
-		p.session.Logf(1, "EdgeTTS AGI IVR: No user input (timeout)")
-	default:
-		if reply.Res > 0 {
-			result.UserInput = reply.Dat
-			p.session.Logf(1, "EdgeTTS AGI IVR: User input received (hash mode): %s", result.UserInput)
-		}
+	if reply.Res == -1 {
+		result.Error = fmt.Errorf("stream file failed or channel disconnected")
+		return result
 	}
 
-	return result
+	var digits []rune
+	if reply.Res > 0 {
+		ch := rune(reply.Res)
+		if ch == '#' {
+			p.session.Logf(1, "EdgeTTS AGI IVR: User input received (hash mode): %s", "")
+			return result
+		}
+		digits = append(digits, ch)
+	}
+
+	// Collect remaining digits until '#' is pressed or timeout.
+	for {
+		waitReply, waitErr := p.session.WaitForDigit(timeoutMs)
+		if waitErr != nil {
+			p.session.Logf(1, "EdgeTTS AGI IVR WaitForDigit Error: %v", waitErr)
+			result.Error = waitErr
+			return result
+		}
+		if waitReply.Res < 0 {
+			result.Error = fmt.Errorf("channel failure during WaitForDigit")
+			return result
+		}
+		if waitReply.Res == 0 {
+			result.Timeout = true
+			result.UserInput = string(digits)
+			if result.UserInput == "" {
+				p.session.Logf(1, "EdgeTTS AGI IVR: No user input (timeout)")
+			} else {
+				p.session.Logf(1, "EdgeTTS AGI IVR: User input received (hash mode, timeout): %s", result.UserInput)
+			}
+			return result
+		}
+		ch := rune(waitReply.Res)
+		if ch == '#' {
+			result.UserInput = string(digits)
+			p.session.Logf(1, "EdgeTTS AGI IVR: User input received (hash mode): %s", result.UserInput)
+			return result
+		}
+		digits = append(digits, ch)
+	}
 }
 
 func (p *Player) playSingleMode(filePath string, timeoutMs int) Result {
