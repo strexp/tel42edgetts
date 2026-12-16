@@ -156,7 +156,6 @@ jobs:
           PKG_NAME="tel42edgetts_${VERSION}_${{ matrix.arch_name }}"
           mkdir -p "dist/$PKG_NAME"
           mv "$APP_BIN" "dist/$PKG_NAME/"
-          cp config.yaml "dist/$PKG_NAME/"
 
           pushd dist > /dev/null
 
